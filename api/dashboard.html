@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VoiceIntentSystem Dashboard</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; background: #0d1117; color: #c9d1d9; min-height: 100vh; }
+  .header { background: #161b22; border-bottom: 1px solid #30363d; padding: 12px 24px; display: flex; align-items: center; justify-content: space-between; }
+  .header h1 { font-size: 18px; color: #58a6ff; }
+  .header .controls { display: flex; gap: 12px; align-items: center; }
+  .status-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+  .status-dot.green { background: #3fb950; }
+  .status-dot.red { background: #f85149; }
+  .status-dot.yellow { background: #d29922; }
+  .btn { padding: 6px 16px; border-radius: 6px; border: 1px solid #30363d; background: #21262d; color: #c9d1d9; cursor: pointer; font-size: 13px; }
+  .btn:hover { background: #30363d; }
+  .btn.active { background: #1f6feb; border-color: #1f6feb; color: #fff; }
+  .btn.danger { background: #da3633; border-color: #da3633; color: #fff; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px; }
+  .grid-full { grid-column: 1 / -1; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; }
+  .card-header { background: #21262d; padding: 10px 16px; font-size: 14px; font-weight: 600; border-bottom: 1px solid #30363d; display: flex; justify-content: space-between; align-items: center; }
+  .card-body { padding: 12px 16px; max-height: 400px; overflow-y: auto; }
+  .card-body.tall { max-height: 600px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 6px 10px; text-align: left; border-bottom: 1px solid #21262d; }
+  th { color: #8b949e; font-weight: 500; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: 600; }
+  .tag.speaking { background: #1f6feb33; color: #58a6ff; }
+  .tag.listening { background: #3fb95033; color: #3fb950; }
+  .tag.silent { background: #d2992233; color: #d29922; }
+  .tag.inactive { background: #30363d; color: #8b949e; }
+  .tag.respond { background: #da363333; color: #f85149; }
+  .tag.ignore { background: #30363d; color: #8b949e; }
+  .tag.keep_listening { background: #d2992233; color: #d29922; }
+  .segment-item { padding: 8px 0; border-bottom: 1px solid #21262d; }
+  .segment-item:last-child { border-bottom: none; }
+  .segment-speaker { font-weight: 600; color: #58a6ff; font-size: 13px; }
+  .segment-time { color: #8b949e; font-size: 11px; margin-left: 8px; }
+  .segment-text { margin-top: 4px; font-size: 14px; line-height: 1.5; }
+  .segment-meta { margin-top: 4px; font-size: 11px; color: #8b949e; }
+  .prompt-box { background: #0d1117; border: 1px solid #30363d; border-radius: 6px; padding: 12px; font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 12px; line-height: 1.6; white-space: pre-wrap; word-break: break-all; color: #8b949e; max-height: 500px; overflow-y: auto; }
+  .prompt-box .role { color: #d2a8ff; font-weight: 700; }
+  .prompt-box .content { color: #c9d1d9; }
+  .paused-overlay { display: none; position: fixed; top: 60px; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.6); z-index: 100; justify-content: center; align-items: center; }
+  .paused-overlay.show { display: flex; }
+  .paused-msg { background: #161b22; border: 2px solid #d29922; border-radius: 12px; padding: 32px 48px; text-align: center; }
+  .paused-msg h2 { color: #d29922; margin-bottom: 12px; }
+  .paused-msg p { color: #8b949e; margin-bottom: 16px; }
+  #connectionStatus { font-size: 13px; }
+  .empty { color: #484f58; font-style: italic; padding: 16px 0; text-align: center; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>🎙️ VoiceIntentSystem Dashboard</h1>
+  <div class="controls">
+    <span id="connectionStatus"><span class="status-dot red"></span>未连接</span>
+    <span id="segmentCount" style="font-size:13px; color:#8b949e;">片段: 0</span>
+    <button class="btn" id="btnPause" onclick="togglePause()">⏸ 暂停显示</button>
+    <button class="btn" id="btnClear" onclick="clearAll()">🗑 清空</button>
+  </div>
+</div>
+
+<div class="paused-overlay" id="pausedOverlay">
+  <div class="paused-msg">
+    <h2>⏸ 显示已暂停</h2>
+    <p>后端仍在持续运行，数据继续采集中</p>
+    <button class="btn active" onclick="togglePause()">▶ 恢复显示</button>
+  </div>
+</div>
+
+<div class="grid">
+  <!-- 最近语音片段 -->
+  <div class="card">
+    <div class="card-header">
+      📝 最近语音片段
+      <span id="latestTime" style="font-size:11px; color:#8b949e;"></span>
+    </div>
+    <div class="card-body tall" id="segmentsList">
+      <div class="empty">等待语音输入...</div>
+    </div>
+  </div>
+
+  <!-- 右侧：对话组 + 用户状态 + AI行为 -->
+  <div style="display:flex; flex-direction:column; gap:16px;">
+    <!-- 对话组 -->
+    <div class="card">
+      <div class="card-header">💬 活跃对话组</div>
+      <div class="card-body" id="dialogueGroups">
+        <div class="empty">暂无活跃对话组</div>
+      </div>
+    </div>
+
+    <!-- 用户状态 -->
+    <div class="card">
+      <div class="card-header">👤 用户状态</div>
+      <div class="card-body" id="userStates">
+        <div class="empty">暂无用户状态</div>
+      </div>
+    </div>
+
+    <!-- AI 行为推荐 -->
+    <div class="card">
+      <div class="card-header">🤖 AI 行为推荐</div>
+      <div class="card-body" id="aiActions">
+        <div class="empty">暂无 AI 行为</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- LLM 调试信息 -->
+  <div class="card grid-full">
+    <div class="card-header">
+      🔍 最近一次 LLM 意图分析（调试用）
+      <span id="promptTime" style="font-size:11px; color:#8b949e;"></span>
+    </div>
+    <div class="card-body tall">
+      <div class="prompt-box" id="promptDebug">等待第一次意图分析...</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const WS_URL = `ws://${location.host}/api/v1/ws/state`;
+let ws = null;
+let paused = false;
+let segmentBuffer = [];  // buffer events while paused
+let segments = [];
+let totalSegments = 0;
+const MAX_SEGMENTS = 50;
+
+function connect() {
+  ws = new WebSocket(WS_URL);
+  ws.onopen = () => {
+    document.getElementById('connectionStatus').innerHTML = '<span class="status-dot green"></span>已连接';
+    // Send ping periodically
+    setInterval(() => { if (ws && ws.readyState === 1) ws.send('ping'); }, 30000);
+    // Fetch initial state
+    fetchState();
+  };
+  ws.onclose = () => {
+    document.getElementById('connectionStatus').innerHTML = '<span class="status-dot red"></span>已断开';
+    setTimeout(connect, 3000);
+  };
+  ws.onerror = () => {
+    document.getElementById('connectionStatus').innerHTML = '<span class="status-dot red"></span>连接错误';
+  };
+  ws.onmessage = (evt) => {
+    if (evt.data === 'pong') return;
+    const msg = JSON.parse(evt.data);
+    if (paused) {
+      segmentBuffer.push(msg);
+      return;
+    }
+    handleEvent(msg);
+  };
+}
+
+function handleEvent(msg) {
+  const { type, data } = msg;
+  if (type === 'new_segment') {
+    addSegment(data);
+  } else if (type === 'state_change') {
+    updateUserStates(data.user_states || {});
+    if (data.group_id) fetchState();  // refresh groups
+  } else if (type === 'ai_action') {
+    updateAIActions(data.actions || []);
+  } else if (type === 'intent_debug') {
+    updatePromptDebug(data);
+  }
+}
+
+function addSegment(data) {
+  totalSegments++;
+  document.getElementById('segmentCount').textContent = `片段: ${totalSegments}`;
+  segments.unshift(data);
+  if (segments.length > MAX_SEGMENTS) segments.pop();
+  renderSegments();
+}
+
+function renderSegments() {
+  const el = document.getElementById('segmentsList');
+  if (!segments.length) { el.innerHTML = '<div class="empty">等待语音输入...</div>'; return; }
+  el.innerHTML = segments.map(s => {
+    const speaker = s.speaker_id || '<span style="color:#8b949e">unknown</span>';
+    const time = s.start_time ? s.start_time.split('T')[1]?.substring(0,8) || '' : '';
+    return `<div class="segment-item">
+      <span class="segment-speaker">${speaker}</span>
+      <span class="segment-time">${time}</span>
+      <div class="segment-text">${escHtml(s.transcript || '')}</div>
+    </div>`;
+  }).join('');
+  document.getElementById('latestTime').textContent = segments[0]?.start_time?.split('T')[1]?.substring(0,8) || '';
+}
+
+function updateUserStates(states) {
+  const el = document.getElementById('userStates');
+  const entries = Object.entries(states);
+  if (!entries.length) { el.innerHTML = '<div class="empty">暂无用户状态</div>'; return; }
+  el.innerHTML = '<table><tr><th>用户</th><th>状态</th><th>最后说话</th></tr>' +
+    entries.map(([uid, info]) => {
+      const state = info.state || 'inactive';
+      const lastSpoke = info.last_spoke_at ? info.last_spoke_at.split('T')[1]?.substring(0,8) || '' : '-';
+      return `<tr><td>${uid}</td><td><span class="tag ${state}">${state}</span></td><td>${lastSpoke}</td></tr>`;
+    }).join('') + '</table>';
+}
+
+function updateAIActions(actions) {
+  const el = document.getElementById('aiActions');
+  if (!actions.length) return;
+  el.innerHTML = '<table><tr><th>AI</th><th>行为</th><th>置信度</th><th>原因</th></tr>' +
+    actions.map(a => {
+      return `<tr><td>${a.ai_id}</td><td><span class="tag ${a.action}">${a.action}</span></td><td>${(a.confidence*100).toFixed(0)}%</td><td style="font-size:12px">${escHtml(a.reason||'')}</td></tr>`;
+    }).join('') + '</table>';
+}
+
+function updatePromptDebug(data) {
+  const el = document.getElementById('promptDebug');
+  const time = data.timestamp ? data.timestamp.split('T')[1]?.substring(0,8) || '' : '';
+  document.getElementById('promptTime').textContent = time;
+
+  let html = '';
+  if (data.messages) {
+    data.messages.forEach(m => {
+      html += `<span class="role">[${m.role}]</span>\n<span class="content">${escHtml(m.content)}</span>\n\n`;
+    });
+  }
+  if (data.response) {
+    html += `<span class="role">[LLM Response]</span>\n<span class="content">${escHtml(data.response)}</span>\n\n`;
+  }
+  if (data.parsed) {
+    html += `<span class="role">[Parsed Result]</span>\n<span class="content">${JSON.stringify(data.parsed, null, 2)}</span>`;
+  }
+  el.innerHTML = html || '等待第一次意图分析...';
+}
+
+function updateDialogueGroups(groups) {
+  const el = document.getElementById('dialogueGroups');
+  if (!groups || !groups.length) { el.innerHTML = '<div class="empty">暂无活跃对话组</div>'; return; }
+  el.innerHTML = groups.map(g => {
+    const participants = Array.isArray(g.participants) ? g.participants : JSON.parse(g.participants || '[]');
+    const lastActive = g.last_active_at ? g.last_active_at.split('T')[1]?.substring(0,8) || '' : '';
+    return `<div style="padding:6px 0; border-bottom:1px solid #21262d;">
+      <strong style="color:#58a6ff">${g.group_id}</strong>
+      <span style="color:#8b949e; font-size:12px; margin-left:8px;">${g.status || 'active'} · ${lastActive}</span>
+      <div style="margin-top:4px; font-size:13px;">参与者: ${participants.join(', ') || '无'}</div>
+    </div>`;
+  }).join('');
+}
+
+async function fetchState() {
+  try {
+    const resp = await fetch('/api/v1/state');
+    const data = await resp.json();
+    if (!paused) {
+      updateDialogueGroups(data.dialogue_groups || []);
+      updateUserStates(data.user_states || {});
+      if (data.ai_actions && data.ai_actions.length) updateAIActions(data.ai_actions);
+    }
+  } catch(e) { console.error('fetchState error', e); }
+}
+
+function togglePause() {
+  paused = !paused;
+  const btn = document.getElementById('btnPause');
+  const overlay = document.getElementById('pausedOverlay');
+  if (paused) {
+    btn.textContent = '▶ 恢复显示';
+    btn.classList.add('danger');
+    overlay.classList.add('show');
+  } else {
+    btn.textContent = '⏸ 暂停显示';
+    btn.classList.remove('danger');
+    overlay.classList.remove('show');
+    // Replay buffered events
+    segmentBuffer.forEach(msg => handleEvent(msg));
+    segmentBuffer = [];
+    fetchState();
+  }
+}
+
+function clearAll() {
+  segments = [];
+  totalSegments = 0;
+  renderSegments();
+  document.getElementById('segmentCount').textContent = '片段: 0';
+  document.getElementById('dialogueGroups').innerHTML = '<div class="empty">暂无活跃对话组</div>';
+  document.getElementById('userStates').innerHTML = '<div class="empty">暂无用户状态</div>';
+  document.getElementById('aiActions').innerHTML = '<div class="empty">暂无 AI 行为</div>';
+  document.getElementById('promptDebug').textContent = '已清空';
+}
+
+function escHtml(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+// Auto-refresh state every 5s
+setInterval(() => { if (!paused) fetchState(); }, 5000);
+
+connect();
+</script>
+</body>
+</html>
