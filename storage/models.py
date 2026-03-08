@@ -108,4 +108,6 @@ class IntentResult(BaseModel):
     intent_type: IntentType = IntentType.AMBIENT
     dialogue_effect: dict = Field(default_factory=dict)
     ai_call: List[str] = Field(default_factory=list)
+    ai_call_confidence: str = "none"  # explicit | contextual | none
     reasoning: str = ""
+    ai_silence_update: Optional[dict] = None  # {"ai_id": str, "action": "silence|resume"} or None

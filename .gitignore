@@ -19,13 +19,12 @@ db.sqlite3
 /recordings/
 
 
-# API 密钥配置文件（包含敏感信息）
+# API 密钥和配置文件（包含敏感信息）
 /config/api_keys.json
+/config/users.yaml
 
 # 测试和临时文件
 /tests/
 /docs/TEMP/
 /logs/
-
-
 

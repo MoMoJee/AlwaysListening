@@ -1,487 +1,232 @@
-# AlwaysListening - VoiceIntentSystem 开发规划
+# AlwaysListening 下一阶段规划
 
-## Plan: 语音意图识别系统 MVP 开发
+## Plan: 修复注册用户 + 对话上下文API + AI说话注入
 
-基于 VoiceIntentSystem-SPEC.md 规格文档，在 AlwaysListening 目录下从零搭建一套 24 小时运行的语音监听与意图识别系统。MVP 目标：1 个麦克风、2 个注册用户、1 个 AI 助手、本地推理。复用 SenseVoice-main 的音频采集/ASR 模式和 MOMOJEE 的 Listener/SpeakerDetector/状态机/LLM 集成模式作为参考模板。
-
----
-
-## Phase 0: 项目基础架构搭建
-
-**目标**：建立项目骨架、配置体系、日志、数据库
-
-### 步骤
-
-1. **创建项目目录结构**
-   ```
-   AlwaysListening/
-   ├── config/
-   │   ├── settings.yaml          # 主配置文件（ASR/声纹/LLM/VAD/状态机参数）
-   │   ├── models.yaml            # LLM 模型配置（本地 Ollama + 云端硅基流动）
-   │   └── ai_assistants.yaml     # AI助手配置（唤醒词/回调URL/规则）
-   ├── core/
-   │   ├── __init__.py
-   │   ├── audio_capture.py       # 音频采集 + VAD
-   │   ├── asr_worker.py          # 语音转文字
-   │   ├── speaker_id.py          # 声纹识别
-   │   ├── dedup_clean.py         # 去重与清洗
-   │   ├── intent_engine.py       # 意图识别引擎
-   │   ├── state_machine.py       # 状态机引擎
-   │   └── ai_action.py           # AI行为推荐
-   ├── storage/
-   │   ├── __init__.py
-   │   ├── database.py            # 数据库模型 + 操作（SQLite MVP）
-   │   └── models.py              # 数据模型定义（Pydantic）
-   ├── api/
-   │   ├── __init__.py
-   │   ├── server.py              # FastAPI 主服务
-   │   ├── routes/
-   │   │   ├── dialogues.py       # 对话查询接口
-   │   │   ├── segments.py        # 语音片段接口
-   │   │   ├── state.py           # 状态查询接口
-   │   │   ├── users.py           # 用户注册接口
-   │   │   └── ws.py              # WebSocket 推送
-   │   └── webhooks.py            # AI回调 Webhook
-   ├── utils/
-   │   ├── __init__.py
-   │   ├── logger.py              # 日志系统
-   │   ├── config_loader.py       # 配置加载（支持热加载）
-   │   └── llm_client.py          # LLM调用封装（Ollama/OpenAI）
-   ├── main.py                    # 主入口
-   ├── requirements.txt
-   └── README.md
-   ```
-
-2. **配置体系** (`config/settings.yaml`)
-   - 参考 SPEC 文档 Section 4 所有可配参数
-   - 支持热加载（watchdog 或定时重读）
-   - 包含：VAD 参数、ASR provider 选择、声纹阈值、LLM 配置、状态机超时、队列大小等
-
-3. **日志系统** (`utils/logger.py`)
-   - 参考 MOMOJEE 的 `logger.py`（ProjectLogger 单例，RotatingFileHandler，线程安全）
-   - 保持同样格式：`timestamp | LEVEL | source | funcName:line | message`
-
-4. **数据库** (`storage/database.py`)
-   - MVP 使用 SQLite（参考 SenseVoice-main 和 MOMOJEE 的 `asr_results_db.py`）
-   - 实现 SPEC Section 3 的所有数据模型表：
-     - `registered_users` (user_id, name, type, voiceprint_enrolled, voiceprint_features, ai_config, created_at)
-     - `audio_segments` (segment_id, source_mic, start_time, end_time, duration_sec, audio_path, transcript, speaker_id, confidence, is_duplicate, created_at)
-     - `dialogue_groups` (group_id, participants JSON, status, created_at, last_active_at, ended_at)
-     - `user_states` (user_id, state, dialogue_groups JSON, last_spoke_at, updated_at)
-     - `ai_actions` (ai_id, action, target_users JSON, reason, suggested_response, confidence, trigger_segment_id, created_at)
-
-5. **数据模型** (`storage/models.py`)
-   - 使用 Pydantic 定义 SPEC Section 3 的所有结构：RegisteredUser, AudioSegment, DialogueGroup, UserState, AIAction
-   - 用于 API 输入/输出序列化 + 内部类型安全
-
-6. **LLM 客户端** (`utils/llm_client.py`)
-   - 参考 MOMOJEE 的 `utils.py` 中 `Responsor` 类的设计模式
-   - **双轨支持**：Ollama（本地）+ OpenAI 兼容 API（云端）
-   - **模型配置** (`config/models.yaml`)：
-     ```yaml
-     models:
-       # 本地 Ollama 模型
-       qwen2.5-0.5b-local:
-         provider: ollama
-         base_url: "http://localhost:11434"
-         model: "qwen2.5:0.5b-instruct-fp16"
-       qwen3-1.7b-local:
-         provider: ollama
-         base_url: "http://localhost:11434"
-         model: "qwen3:1.7b"
-       qwen3.5-4b-local:
-         provider: ollama
-         base_url: "http://localhost:11434"
-         model: "Qwen3.5:4B"
-       # 云端模型（硅基流动，OpenAI 兼容接口）
-       qwen2.5-0.5b-cloud:
-         provider: openai_compatible
-         base_url: "https://api.siliconflow.cn/v1"
-         api_key: "${SILICONFLOW_API_KEY}"  # 从环境变量读取
-         model: "Qwen/Qwen2.5-0.5B-Instruct"
-       qwen3-1.7b-cloud:
-         provider: openai_compatible
-         base_url: "https://api.siliconflow.cn/v1"
-         api_key: "${SILICONFLOW_API_KEY}"
-         model: "Qwen/Qwen3-1.7B"
-       qwen3.5-4b-cloud:
-         provider: openai_compatible
-         base_url: "https://api.siliconflow.cn/v1"
-         api_key: "${SILICONFLOW_API_KEY}"
-         model: "Qwen/Qwen3.5-4B"
-     
-     # 各场景默认模型（支持运行时切换）
-     defaults:
-       intent_recognition: qwen3-1.7b-local    # 意图识别
-       text_optimization: qwen2.5-0.5b-local   # 文本优化
-       group_naming: qwen2.5-0.5b-local        # 分组命名
-       fallback: qwen2.5-0.5b-cloud            # 本地不可用时降级到云端
-     ```
-   - **实现方式**：统一使用 `openai` Python 库
-     - Ollama：`OpenAI(base_url="http://localhost:11434/v1", api_key="ollama")`
-     - 云端：`OpenAI(base_url="https://api.siliconflow.cn/v1", api_key=key)`
-   - 统一接口 `async def call_llm(messages, model_key, tools=None) -> dict`
-   - 支持运行时模型切换（通过 model_key 选择不同配置）
-   - 自动 fallback：本地模型超时/失败时切换到云端
-   - 使用 asyncio 原生异步
-
-### 相关参考文件
-- `MOMOJEE/logger.py` — 日志模式：单例、旋转文件、线程安全
-- `MOMOJEE/asr_results_db.py` — 数据库操作模式：init_db(), insert/update/query
-- `MOMOJEE/utils.py` — Responsor LLM 调用封装：模型配置 JSON、OpenAI/Ollama 双轨
-- `SenseVoice-main/asr_results_db.py` — 更简洁的 SQLite 操作参考
-
-### 验证
-- [ ] `python main.py` 能启动且日志正常输出
-- [ ] 数据库表全部正确创建
-- [ ] 配置文件加载正常（settings.yaml + models.yaml + ai_assistants.yaml）
-- [ ] LLM 客户端能成功调用本地 Ollama（qwen2.5:0.5b-instruct-fp16）
-- [ ] LLM 客户端能成功调用云端硅基流动
-- [ ] model_key 切换正确生效
+修复意图识别中"暂无注册用户"bug，添加供外部AI助手查询对话上下文的API接口，以及AI助手将回复内容注入系统的机制。
 
 ---
 
-## Phase 1: 音频采集层
+## 项目完成度总结
 
-**目标**：实现麦克风监听 + VAD 检测 + 录音片段管理
+### 已完成 (Phase 0-7 + 优化)
+- Phase 0 基础架构 ✅ (config, logger, database, llm_client, models)
+- Phase 1 音频采集 ✅ (audio_capture.py + VAD)
+- Phase 2 ASR转写 ✅ (asr_worker.py + SenseVoice)
+- Phase 3 声纹识别 ✅ (speaker_id.py + WeSpeaker)
+- Phase 4 去重+意图 ✅ (dedup_clean.py + intent_engine.py)
+- Phase 5 状态机+AI行为 ✅ (state_machine.py + ai_action.py)
+- Phase 6 API接口 ✅ (server, dialogues, segments, state, users, ws, webhooks)
+- Phase 7 主控集成 ✅ (main.py 编排器)
+- 优化: torchaudio兼容 ✅, dedup修复 ✅, OpenRouter ✅, Dashboard ✅, 意图prompt升级 ✅, intent_debug广播 ✅
 
-### 步骤
-
-7. **音频采集模块** (`core/audio_capture.py`)
-   - **直接参考** `SenseVoice-main/listenerProMax.py` 的 `AudioRecorder` 类设计
-   - 关键复用：
-     - `detect_silence()` 静态方法（滑动窗口能量判断）
-     - `is_effective_audio()` 带通滤波（250-3400Hz 巴特沃斯）+ 能量阈值
-     - `save_wav()` 保存逻辑
-   - **改造为 async**：使用 `asyncio.Queue` 替代 `multiprocessing.Queue`
-   - 使用 `sounddevice.InputStream` + callback 模式
-   - VAD 参数从 `config/settings.yaml` 读取（不硬编码）
-   - 输出：音频片段路径 → `audio_segment_queue`
-
-8. **录音片段管理**
-   - 自动创建带时间戳的录音目录
-   - 片段元数据（开始/结束时间、时长、麦克风 ID）随路径一起入队
-   - 实现最大录音时长截断（SPEC: 依据 ASR 处理能力调整）
-
-### 相关参考文件
-- `SenseVoice-main/listenerProMax.py` — AudioRecorder 类：完整的采集+VAD+保存实现
-- `SenseVoice-main/listenerPro.py` — 多进程模式参考
-- SPEC Section 4.1 — VAD 参数定义
-
-### 验证
-- [ ] 启动后正确监听麦克风
-- [ ] 说话时触发录音，静音时正确截断保存
-- [ ] 纯静音/背景噪音不产生录音文件
-- [ ] `audio_segment_queue` 正确接收文件路径 + 元数据
+### 待完成 (本次规划)
+1. ~~Bug修复: 注册用户始终为空 + target_users约束~~ ✅ 已完成
+2. ~~新功能: 对话上下文查询API~~ ✅ 已完成
+3. ~~新功能: AI助手说话注入机制~~ ✅ 已完成
 
 ---
 
-## Phase 2: 语音转文字 (ASR Worker)
+## 步骤
 
-**目标**：实现音频到文本的转写
+### Phase A: 修复注册用户Bug
 
-### 步骤
+**问题根因**: `SpeakerIdentifier` 在独立进程中从 `speaker_files/speaker_raw_files/` 文件夹注册声纹，但这些说话人名从未写入 `registered_users` DB表。`IntentEngine._build_registered_users_text()` 查DB得到空结果，导致LLM始终看到"暂无注册用户"。
 
-9. **ASR Worker** (`core/asr_worker.py`)
-   - **参考** `SenseVoice-main/listenerProMax.py` 的 `ASRRecognizer` 类
-   - 消费 `audio_segment_queue`，产出到 `transcript_queue`
-   - **双 Provider 支持**（在 `config/settings.yaml` 中配置）：
-     - **本地 SenseVoice**（MVP 默认）：`iic/SenseVoiceSmall` + `fsmn-vad`，独立进程（CUDA 隔离）
-     - **云端自建 API**：POST `http://unischedulersuper.online/api/agent/speech-to-text/`
-       ```python
-       # 调用方式
-       with open(wav_path, "rb") as f:
-           resp = requests.post(
-               f"{base_url}/api/agent/speech-to-text/",
-               files={"audio": (filename, f, "audio/wav")}
-           )
-       text = resp.json()  # 按实际返回格式解析
-       ```
-   - **ASR 配置** (`config/settings.yaml`):
-     ```yaml
-     asr:
-       provider: sensevoice  # sensevoice | cloud_api
-       sensevoice:
-         model: "iic/SenseVoiceSmall"
-         vad_model: "fsmn-vad"
-         device: "cuda:0"
-         vad_max_single_segment_time: 30000
-         batch_size_s: 60
-         merge_length_s: 15
-       cloud_api:
-         base_url: "http://unischedulersuper.online"
-         endpoint: "/api/agent/speech-to-text/"
-         timeout: 30
-     ```
-   - 支持运行时通过配置切换 provider
-   - **独立进程运行**（与 listenerProMax.py 方案一致），通过 `multiprocessing.Queue` 与主 asyncio 桥接
+**步骤:**
 
-10. **ASR 结果入库**
-    - 转写完成后将 AudioSegment 写入数据库
-    - 记录 wav_path, transcript, start_time, end_time, duration_sec
-    - speaker_id 此时先留空，由后续 Speaker ID 填充
+A1. **main.py `init()` 中自动同步声纹目录到DB** (*核心修复*)
+   - 在 `SystemOrchestrator.init()` 中，数据库初始化之后，扫描 `speaker_files/speaker_raw_files/` 下所有子文件夹
+   - 每个子文件夹名 = speaker_name，检查 `registered_users` 表是否已存在同名用户
+   - 不存在则调用 `db.insert_user(user_id=speaker_name, name=speaker_name, user_type="human")`
+   - 若子文件夹中有 wav 文件，同时标记 `voiceprint_enrolled=1`
+   - 相关文件: `main.py` → `init()` 方法
 
-### 相关参考文件
-- `SenseVoice-main/listenerProMax.py` — ASRRecognizer：模型加载、recognize()、recognizer_worker()
-- `SenseVoice-main/api.py` — FastAPI ASR 服务模式（如需远程 ASR 可参考）
-- SPEC Section 4.2 — ASR 配置
+A2. **约束 target_users 的可选范围**
+   - 修改 `IntentEngine.USER_PROMPT_TEMPLATE`，在 target_users 注释中明确列出"只能从注册用户中选择，或为空数组"
+   - `_build_registered_users_text()` 输出需包含"target_users 只能填以下名字之一或为空"的提示
+   - 相关文件: `core/intent_engine.py` → `USER_PROMPT_TEMPLATE` 和 `_build_registered_users_text()`
 
-### 验证
-- [ ] 本地 SenseVoice：录音文件被正确消费并转写
-- [ ] 云端 API：录音文件通过 HTTP 上传正确转写
-- [ ] 中文/英文混合语音转写质量可接受
-- [ ] 30 秒片段转写时间 ≤1 秒（本地 SPEC 要求）
-- [ ] Provider 切换配置生效
-- [ ] 转写结果正确写入数据库
+### Phase B: 对话上下文查询API
 
----
+**目标**: 供外部AI助手获取触发它的那个对话组的完整对话内容，用于生成上下文感知的回复。
 
-## Phase 3: 声纹识别 (Speaker ID)
+**步骤:**
 
-**目标**：实现说话人识别与注册
+B1. **audio_segments 表添加 group_id 列** (*依赖: 无*)
+   - `database.py` 的 `init_db()` 中，`audio_segments` 表新增 `group_id TEXT` 列
+   - 兼容已有数据: 用 `ALTER TABLE ... ADD COLUMN` 或在 `init_db` 中使用 `IF NOT EXISTS`
+   - 新增DB方法: `get_segments_by_group(group_id, limit=50) -> List[dict]`
+   - 相关文件: `storage/database.py`
 
-### 步骤
+B2. **状态机写入时同步标记 group_id** (*依赖: B1*)
+   - `StateMachine.process()` 中，在确定 `group_id` 后，调用 `db.update_segment(segment_id, group_id=group_id)`
+   - 相关文件: `core/state_machine.py` → `process()` 方法
 
-11. **声纹识别模块** (`core/speaker_id.py`)
-    - **参考** MOMOJEE 的 `SpeakerDetector.py`：
-      - WeSpeaker 模型加载
-      - `detect_speaker(wav_path)` → speaker_name + confidence
-      - 声纹注册：从 `speaker_files/` 目录自动加载
-    - **改造**：
-      - 添加用户注册 API 支持（POST /api/v1/users/{user_id}/voiceprint）
-      - 声纹特征存入数据库 `registered_users` 表
-      - 支持 unknown_speaker 标记（SPEC 4.3）
-      - 配置化 similarity_threshold
+B3. **新增 REST 端点: 对话组上下文查询** (*依赖: B1*)
+   - `GET /api/v1/dialogues/{group_id}/context`
+   - 返回该对话组的全部语音片段（按时间顺序），包含 speaker_id、transcript、start_time、is_duplicate
+   - 支持 `limit` 参数（默认100）
+   - 相关文件: `api/routes/dialogues.py`
 
-12. **并行处理集成**
-    - Speaker ID 与 ASR 可以并行处理同一音频片段
-    - 两者结果合并后进入 `transcript_queue`
+B4. **改进 Webhook payload 中的 dialogue_context** (*依赖: B1, 并行于 B3*)
+   - `ai_action.py` 的 `_trigger_webhook()` 中，改用 `db.get_segments_by_group(group_id)` 获取对话组完整上下文，替代当前的 `get_recent_segments(limit=5)`
+   - Payload 中添加 `group_id` 字段，方便AI助手后续回调查询
+   - 同时在 Payload 添加 `context_api_url` 字段，告知AI助手可通过什么URL查询更多上下文
+   - 相关文件: `core/ai_action.py` → `_trigger_webhook()`
 
-### 相关参考文件
-- `MOMOJEE/SpeakerDetector.py` — WeSpeaker 声纹：detect_speaker(), 自动注册, 置信度校验
-- `MOMOJEE/listener.py` — detect_and_mark_speaker() 的集成模式
-- SPEC Section 4.3 — 声纹识别参数
+### Phase C: AI助手说话注入机制
 
-### 验证
-- [ ] 注册 2 个用户声纹
-- [ ] 实时录音中正确识别已注册用户
-- [ ] 未注册用户标记为 unknown_speaker
-- [ ] 识别准确率 ≥90%（SPEC 要求）
+**目标**: AI助手处理完请求后，可将回复文本注入系统，作为数据库中的一条segment存在，同时刷新状态机和WebSocket。
+
+**步骤:**
+
+C1. **新增 REST 端点: AI说话注入** (*并行于 B*)
+   - `POST /api/v1/ai-speak`
+   - 请求体: `{"ai_id": "ai_001", "text": "回复内容", "group_id": "grp_xxx", "target_users": ["user1"]}`
+   - 鉴权: 验证 ai_id 存在于 ai_assistants 配置中
+   - 处理逻辑:
+     1. 创建 segment: `segment_id=seg_{uuid}`, `speaker_id=ai_id`, `transcript=text`, `audio_path=""`, `group_id=group_id`
+     2. 插入 `audio_segments` 表
+     3. 更新对话组 `last_active_at`
+     4. 通过状态机更新用户状态: AI → speaking, target_users → listening
+     5. WebSocket 广播 `new_segment` 和 `state_change` 事件
+   - 返回: `{"segment_id": "...", "status": "injected"}`
+   - 相关文件: 新建 `api/routes/ai_speak.py`, 修改 `api/server.py` 挂载路由
+
+C2. **状态机支持AI说话人** (*依赖: C1*)
+   - `state_machine.py` 中的 `_set_user_state()` 需要能处理 AI 用户 (ai_id 格式)
+   - 验证当前逻辑是否兼容（AI加入对话组、AI的状态转移）
+   - 如果不兼容需要适配
+   - 相关文件: `core/state_machine.py`
+
+C3. **在 server.py 中挂载新路由并注入上下文** (*依赖: C1*)
+   - `api/server.py` 中 import 并 include ai_speak_router
+   - 确保 ai_speak 端点能访问 db, state_machine, ws_manager, config
+   - 相关文件: `api/server.py`
 
 ---
 
-## Phase 4: 去重与清洗 + 意图识别引擎
+## 相关文件
 
-**目标**：过滤重复/无效语音，实现 LLM 意图分析
-
-### 步骤
-
-13. **去重与清洗** (`core/dedup_clean.py`)
-    - **去重**（SPEC 4.4）：
-      - 5 秒时间窗口 + 同一说话人 + 文本相似度 >80%（Levenshtein）
-      - 标记 `is_duplicate = true`
-    - **清洗**：
-      - 参考 MOMOJEE `listener.py` 的 `_fallback_validity_check()` 逻辑
-      - 去除纯语气词（嗯啊那个）、太短（<2 字）、纯数字/符号
-    - 清洗后有效片段继续进入意图分析
-
-14. **上下文管理器** (`core/intent_engine.py` 内部)
-    - 维护每个对话组的最近 N 条历史
-    - 对话组内：最近 5 条
-    - 对话组外：最近 1 条（跨组上下文）
-    - 从数据库实时查询
-
-15. **意图识别引擎** (`core/intent_engine.py`)
-    - 消费 `transcript_queue`（经过去重清洗后的）
-    - **LLM Prompt**：严格按照 SPEC Section 4.5 的结构
-    - 输入：当前文本 + 说话人 + 对话组历史 + 注册用户列表
-    - 输出 JSON：target_users, intent_type, dialogue_effect, ai_call, reasoning
-    - 使用 `utils/llm_client.py` 调用 Ollama
-    - 结果进入 `intent_queue`
-    - **降级逻辑**（参考 MOMOJEE listener 的状态降级模式）：
-      - LLM 不可用时使用规则引擎兜底
-      - 规则：唤醒词匹配（参考 MOMOJEE listener 的 `agent_name_list` + `awaking_words_prefix_list`）
-
-### 相关参考文件
-- `MOMOJEE/listener.py` — `_fallback_validity_check()` 清洗逻辑、`detect_is_calling()` 唤醒词匹配
-- `MOMOJEE/listener.py` — `detect_and_mark_group()` 分组上下文管理模式
-- `MOMOJEE/fallback_group_matching_check.py` — 文本相似度匹配
-- SPEC Section 4.4, 4.5 — 去重规则 + LLM Prompt 结构
-
-### 验证
-- [ ] 重复语音被正确去重
-- [ ] 无效语音（纯语气词、太短）被过滤
-- [ ] LLM 正确返回意图分析 JSON
-- [ ] 明确 @AI 的话被识别为 `ai_call`
-- [ ] LLM 降级时规则引擎仍可工作
+- `main.py` — A1: init()中添加声纹用户同步逻辑
+- `core/intent_engine.py` — A2: USER_PROMPT_TEMPLATE 和 _build_registered_users_text() 修改
+- `storage/database.py` — B1: audio_segments加group_id列, 新增get_segments_by_group()
+- `core/state_machine.py` — B2: process()中写入group_id到segment; C2: 验证AI用户兼容性
+- `api/routes/dialogues.py` — B3: 新增 GET /dialogues/{group_id}/context
+- `core/ai_action.py` — B4: _trigger_webhook()改用对话组上下文
+- `api/routes/ai_speak.py` — C1: 新建AI说话注入端点 (NEW FILE)
+- `api/server.py` — C3: 挂载ai_speak路由
 
 ---
 
-## Phase 5: 状态机引擎
+## 验证
 
-**目标**：实现对话状态跟踪与用户状态管理
-
-### 步骤
-
-16. **状态机引擎** (`core/state_machine.py`)
-    - 消费 `intent_queue`
-    - 实现 SPEC Section 4.6 的四种用户状态：speaking / listening / silent / inactive
-    - 实现对话组状态：active / paused / ended
-    - **状态转移规则**（SPEC 4.6）：
-      - 新对话 → 创建 DialogueGroup
-      - 已有对话中说话 → speaker=speaking, 其余=listening
-      - 静默超时 10s → silent
-      - 全员沉默 120s → paused
-      - 600s 无活动 → ended
-    - **分组逻辑**参考 MOMOJEE `listener.py` 的 `detect_and_mark_group()` 设计思路
-    - 参考 MOMOJEE `CallDetector.py` 的状态转移模式（WAITING_WAKEUP → IN_CONVERSATION → SUSPENDED）
-    - 超时检测使用 asyncio 定时任务
-
-17. **AI 行为推荐** (`core/ai_action.py`)
-    - 消费状态机输出
-    - 实现 SPEC Section 4.7 的决策矩阵
-    - 输出 AIAction：respond / keep_listening / ignore
-    - 触发 Webhook 回调（如配置了 callback_url）
-
-### 相关参考文件
-- `MOMOJEE/CallDetector.py` — 状态机模式：3 状态 + TransitionDetector + 学习系统
-- `MOMOJEE/listener.py` — detect_and_mark_group() 分组检测链
-- SPEC Section 4.6, 4.7 — 状态定义、转移规则、AI 决策矩阵
-
-### 验证
-- [ ] 两人对话正确创建/更新对话组
-- [ ] 用户状态实时正确（speaking/listening/silent/inactive）
-- [ ] 超时规则正确触发（10s/120s/600s）
-- [ ] AI 被 @ 时推荐 respond
-- [ ] 纯人际对话时推荐 ignore
-- [ ] 状态机正确率 100%（SPEC 要求）
+1. **A1验证**: 启动系统后，调用 `GET /api/v1/users`，确认 speaker_files 中的说话人已自动出现在注册用户列表
+2. **A2验证**: 查看 Dashboard 的 LLM 调试面板，确认 user prompt 中"注册用户"不再显示"暂无"，且包含正确的用户名列表
+3. **B1+B2验证**: 对话进行后，查询 `audio_segments` 表，确认 `group_id` 字段被正确填充
+4. **B3验证**: 调用 `GET /api/v1/dialogues/{group_id}/context`，返回正确的对话组内所有片段
+5. **B4验证**: 检查 Webhook payload，确认 `dialogue_context` 包含对话组内完整上下文而非全局最近5条
+6. **C1验证**: 调用 `POST /api/v1/ai-speak`，检查DB中出现AI说话记录，WebSocket收到广播
+7. **C2验证**: AI说话注入后，Dashboard显示AI用户状态变为speaking，对话组正确更新
+8. **端到端**: AI被触发 → Webhook回调 → 外部AI查询上下文 → AI生成回复 → POST /ai-speak注入 → Dashboard实时显示
 
 ---
 
-## Phase 6: API 接口层
+## 决策
+- segment-to-group关联: 在audio_segments表加group_id列（直接外键，而非时间+参与者推算）
+- AI说话注入speaker_id: 用ai_id（如ai_001），显示时可映射为name
+- 声纹用户同步: 启动时自动从speaker_files目录同步到registered_users表
+- 不在本次范围: 多麦克风、流式ASR、情感分析、分布式
 
-**目标**：实现 REST API + WebSocket + Webhook
-
-### 步骤
-
-18. **FastAPI 主服务** (`api/server.py`)
-    - 参考 `SenseVoice-main/api.py` 的 FastAPI 启动模式
-    - 挂载所有路由
-    - 启动时初始化各核心模块
-
-19. **REST 路由**（`api/routes/` 下各文件）
-    - 严格按照 SPEC Section 5.1 实现所有端点：
-      - `GET /api/v1/dialogues` — 查询对话记录
-      - `GET /api/v1/segments` — 查询语音片段
-      - `GET /api/v1/state` — 获取当前状态
-      - `POST /api/v1/users` — 注册新用户
-      - `PUT /api/v1/users/{user_id}/voiceprint` — 上传声纹
-      - `POST /api/v1/ai-assistants` — 注册 AI 助手
-
-20. **WebSocket** (`api/routes/ws.py`)
-    - `WS /api/v1/ws/state` — 推送新片段、状态变化、AI 行为推荐
-    - 使用 FastAPI WebSocket + asyncio 事件广播
-
-21. **Webhook** (`api/webhooks.py`)
-    - AI 需要响应时 POST 到配置的 callback_url
-    - 请求体严格按照 SPEC Section 5.3 格式
-
-### 相关参考文件
-- `SenseVoice-main/api.py` — FastAPI 服务模式：模型加载时机、端点设计
-- SPEC Section 5 — 完整接口规范
-
-### 验证
-- [ ] 所有 REST 端点可用且返回格式符合 SPEC
-- [ ] WebSocket 实时推送状态变化
-- [ ] Webhook 在 AI 被召唤时正确触发
-- [ ] API 响应 <200ms
+## 执行顺序
+A1 → A2 → B1 → B2 (+ B3 并行 B4) → C1 → C2 → C3
+- A1、A2 互相独立，可并行
+- B1 是 B2/B3/B4 的前置
+- B3 和 B4 可并行
+- C1 和 B 系列可并行
+- C2 依赖 C1
+- C3 依赖 C1
 
 ---
 
-## Phase 7: 主控与端到端集成
+## Phase D: 用户文字输入接口 + Dashboard 输入面板
 
-**目标**：将所有模块串联，实现完整数据流
+**目标**: 允许用户像 AI 助手那样，通过接口直接绕过语音转文字，输入文本内容。Dashboard 增加输入 UI，可选择说话人并提交文字。
 
-### 步骤
+**步骤:**
 
-22. **主控编排** (`main.py`)
-    - 使用 asyncio 事件循环
-    - 启动顺序：
-      1. 加载配置
-      2. 初始化数据库
-      3. 加载模型（ASR + Speaker ID）— 独立进程
-      4. 启动音频采集（协程）
-      5. 启动 ASR Worker（进程 + asyncio 桥接）
-      6. 启动 Speaker ID Worker（进程/协程均可）
-      7. 启动去重清洗/意图识别/状态机（协程）
-      8. 启动 FastAPI 服务器（uvicorn）
-    - **进程/协程混合模型**：
-      - 音频采集：主进程 asyncio 协程（sounddevice callback → asyncio.Queue）
-      - ASR 推理：独立进程（CUDA）— 通过 multiprocessing.Queue 与 asyncio 桥接
-      - Speaker ID：独立进程（CUDA）— 通过 multiprocessing.Queue 与 asyncio 桥接
-      - 意图/状态机/API：asyncio 协程
+D1. **新增 REST 端点: 用户文字注入** ✅
+   - `POST /api/v1/user-speak`
+   - 请求体: `{"speaker_id": "张浩然", "text": "测试内容", "group_id": "grp_xxx"(可选)}`
+   - 验证 speaker_id 存在于注册用户表中
+   - 写入 audio_segments 表，通过完整管线（去重→意图→状态机→AI行为）
+   - WebSocket 广播新片段
+   - 相关文件: 新建 `api/routes/user_speak.py`, 修改 `api/server.py`
 
-23. **队列数据流**
-    ```
-    mic callback → audio_segment_queue → [ASR Worker (进程)] → transcript_queue
-                                        → [Speaker ID (进程)]  ↗
-    transcript_queue → [Dedup/Clean] → [Intent Engine] → intent_queue → [State Machine] → [AI Action → Webhook]
-                                                                       → [WebSocket Push]
-    ```
-
-24. **Graceful Shutdown**
-    - Ctrl+C / SIGTERM 信号处理
-    - 有序停止各模块，确保当前片段处理完成
-    - 队列排空
-
-### 验证（端到端测试）
-- [ ] TC001: 简单对话 — A 说"今天天气不错"，B 说"是啊去爬山吧"→ 正确创建对话组，AB 状态正确
-- [ ] TC002: AI 被召唤 — A 说"小助手你觉得呢"→ 检测到 @ai_001，触发回调，推荐 respond
-- [ ] TC003: 多人对话 — 三人顺序发言 → 自动加入同一对话组
-- [ ] **端到端延迟 ≤5 秒**（SPEC 验收标准）
-- [ ] 24 小时稳定运行测试
+D2. **Dashboard 增加用户输入面板** ✅
+   - 添加用户选择下拉框（从 /api/v1/users 获取注册用户列表）
+   - 添加文本输入框和发送按钮
+   - 调用 POST /api/v1/user-speak 提交
+   - 相关文件: `api/dashboard.html`
 
 ---
 
-## 依赖关系与并行度
+## Phase E: AI 助手测试程序
 
-```
-Phase 0 (基础) ──────────────────────────────────────→ 必须最先完成
-    ↓
-Phase 1 (采集) ───→ Phase 2 (ASR) ──→ Phase 4 (去重+意图) ──→ Phase 5 (状态机) ──→ Phase 7 (集成)
-    ↓                                        ↑
-Phase 3 (声纹) ──── *可与 Phase 2 并行* ─────┘
-                                                                                        ↑
-Phase 6 (API) ──── *可与 Phase 4/5 并行* ──────────────────────────────────────────────┘
-```
+**目标**: 编写独立的 AI 助手模拟器，完全模拟外部 AI，通过对外接口接入并交互。
 
-- Phase 1+2+3 可大部分并行（采集→ASR 有依赖，但声纹独立）
-- Phase 4 依赖 Phase 2+3 的输出
-- Phase 5 依赖 Phase 4
-- Phase 6 可与 Phase 4/5 并行开发
-- Phase 7 需要所有 Phase 完成
+**步骤:**
+
+E1. **创建 AI 测试 Bot** ✅
+   - 新建 `tools/ai_test_bot.py`
+   - 启动 HTTP 服务器接收 Webhook 回调
+   - 收到触发后，调用 `GET /api/v1/dialogues/{group_id}/context` 获取对话上下文
+   - 调用 LLM 生成回复
+   - 通过 `POST /api/v1/ai-speak` 注入回复
+   - 支持命令行配置: API 地址、监听端口、AI ID、模型选择
+   - 相关文件: 新建 `tools/ai_test_bot.py`
 
 ---
 
-## 关键技术决策
+## Phase F: VAD 参数自动调优
 
-| 决策项 | MVP 选择 | 理由 |
-|--------|----------|------|
-| ASR 引擎 | SenseVoice 本地 + 云端自建 API 双 Provider | SenseVoice 已有完整实现(listenerProMax.py)；云端 API 作为无 GPU / 备选方案 |
-| 声纹识别 | WeSpeaker | MOMOJEE 已验证可用 |
-| LLM | Ollama 本地 + 硅基流动云端，统一 openai 库 | 本地：qwen2.5:0.5b/qwen3:1.7b/Qwen3.5:4B；云端同系列模型，model_key 切换，失败自动 fallback |
-| LLM 库 | openai Python SDK | Ollama 和硅基流动都兼容 OpenAI 接口，一套代码双端通用 |
-| 数据库 | SQLite | MVP 轻量，后续升 PostgreSQL |
-| 消息队列 | asyncio.Queue + multiprocessing.Queue | MVP 轻量，CUDA 模型需跨进程独立运行 |
-| API 框架 | FastAPI | SPEC 推荐，SenseVoice-main 已有参考 |
-| 进程模型 | ASR 独立进程 + Speaker ID 独立进程 | 不共享显存，与 listenerProMax.py 方案一致 |
+**目标**: 将 VAD 参数独立化管理，并提供自动调参脚本帮助用户在不同环境下找到最佳 VAD 参数。
 
-## 不在 MVP 范围内
+**步骤:**
 
-- 多麦克风支持
-- 分布式部署
-- 声纹自适应学习
-- 情感分析
-- 连续转写（流式）
-- PostgreSQL / Redis
-- 统计报表 / 导出功能
+F1. **创建 VAD 自动调参脚本** ✅
+   - 新建 `tools/vad_tuner.py`
+   - 交互式流程:
+     1. 录制环境背景噪声（5秒），计算基准能量
+     2. 提示用户说话，录制语音样本
+     3. 分析语音/静音能量分布，计算最佳阈值
+     4. 显示推荐参数对比当前参数
+     5. 可选自动写入 settings.yaml
+   - 相关文件: 新建 `tools/vad_tuner.py`
+
+---
+
+## Phase G: API 接口文档
+
+**目标**: 根据 api/ 下的所有路由，撰写完整的 API 和接口文档。
+
+**步骤:**
+
+G1. **撰写 API 文档** ✅
+   - 新建 `docs/API.md`
+   - 覆盖所有 REST 端点和 WebSocket 端点
+   - 每个端点包含: URL、方法、参数、请求体、响应示例、错误码
+   - 相关文件: 新建 `docs/API.md`
+
+---
+
+## Phase H: 项目 README
+
+**目标**: 根据整个项目内容，撰写完整的 README 文档。
+
+**步骤:**
+
+H1. **撰写 README** ✅
+   - 新建 `README.md`
+   - 包含: 项目简介、架构图、技术栈、安装部署、配置说明、使用方法、API 概览、目录结构
+   - 相关文件: 新建 `README.md`

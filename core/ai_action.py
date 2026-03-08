@@ -29,6 +29,7 @@ class AIActionRecommender:
             ai_assistants: AI 助手配置列表
         """
         self._db = database
+        self._config = config
         self._assistants = {a["ai_id"]: a for a in ai_assistants}
         self._webhook_timeout = config.get("api", {}).get("webhook_timeout", 10)
 
@@ -196,22 +197,45 @@ class AIActionRecommender:
         segment_info = state_result.get("segment_info", {})
         group_id = state_result.get("group_id")
 
-        # 获取对话上下文
+        # 获取对话上下文（优先用对话组内容，回退到全局最近片段）
         dialogue_context = []
         if group_id:
-            recent = self._db.get_recent_segments(limit=5)
-            for seg in recent:
+            group_segments = self._db.get_segments_by_group(group_id, limit=50)
+            if group_segments:
+                for seg in group_segments:
+                    dialogue_context.append({
+                        "speaker_id": seg.get("speaker_id"),
+                        "transcript": seg.get("transcript"),
+                        "start_time": seg.get("start_time"),
+                    })
+            else:
+                # 对话组刚创建，回退到最近片段
+                for seg in self._db.get_recent_segments(limit=10):
+                    dialogue_context.append({
+                        "speaker_id": seg.get("speaker_id"),
+                        "transcript": seg.get("transcript"),
+                        "start_time": seg.get("start_time"),
+                    })
+        else:
+            for seg in self._db.get_recent_segments(limit=10):
                 dialogue_context.append({
                     "speaker_id": seg.get("speaker_id"),
                     "transcript": seg.get("transcript"),
                     "start_time": seg.get("start_time"),
                 })
 
+        # 构建上下文查询 URL
+        api_host = self._config.get("api", {}).get("host", "0.0.0.0")
+        api_port = self._config.get("api", {}).get("port", 8000)
+        context_url = f"http://{api_host}:{api_port}/api/v1/dialogues/{group_id}/context" if group_id else None
+
         payload = {
             "ai_id": ai_id,
+            "group_id": group_id,
             "trigger_segment": segment_info,
             "target_users": action_info.get("target_users", []),
             "dialogue_context": dialogue_context,
+            "context_api_url": context_url,
             "recommended_response": None,
             "timestamp": state_result.get("timestamp", ""),
         }

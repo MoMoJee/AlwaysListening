@@ -1,11 +1,12 @@
 """
 对话查询接口 - SPEC Section 5.1
 GET /api/v1/dialogues
+GET /api/v1/dialogues/{group_id}/context
 """
 
 import json
 from typing import Optional
-from fastapi import APIRouter, Request, Query
+from fastapi import APIRouter, Request, Query, HTTPException
 
 router = APIRouter()
 
@@ -55,3 +56,40 @@ def _parse_json_fields(group: dict):
             group["participants"] = json.loads(group["participants"])
         except (json.JSONDecodeError, TypeError):
             group["participants"] = []
+
+
+@router.get("/dialogues/{group_id}/context")
+async def get_dialogue_context(
+    request: Request,
+    group_id: str,
+    limit: int = Query(100, ge=1, le=1000),
+):
+    """查询指定对话组的完整对话上下文（供外部 AI 助手获取上下文使用）"""
+    db = request.app.state.ctx["db"]
+
+    group = db.get_dialogue_group(group_id)
+    if not group:
+        raise HTTPException(status_code=404, detail=f"对话组 {group_id} 不存在")
+
+    _parse_json_fields(group)
+
+    segments = db.get_segments_by_group(group_id, limit=limit)
+    context = [
+        {
+            "segment_id": s.get("segment_id"),
+            "speaker_id": s.get("speaker_id"),
+            "transcript": s.get("transcript"),
+            "start_time": s.get("start_time"),
+            "end_time": s.get("end_time"),
+            "is_duplicate": s.get("is_duplicate", 0),
+        }
+        for s in segments
+    ]
+
+    return {
+        "group_id": group_id,
+        "participants": group.get("participants", []),
+        "status": group.get("status"),
+        "total": len(context),
+        "context": context,
+    }

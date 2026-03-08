@@ -134,7 +134,7 @@ class SystemOrchestrator:
             config=self._config.settings,
             llm_client=self._llm,
             database=self._db,
-            ai_assistants=self._config.get_ai_assistants(),
+            config_loader=self._config,
         )
         self._state_machine = StateMachine(self._config.settings, self._db)
         self._ai_recommender = AIActionRecommender(
@@ -144,12 +144,47 @@ class SystemOrchestrator:
         )
         self._ws_manager = WebSocketManager()
 
-        # 5. 进程间队列
+        # 5. 自动同步声纹目录中的说话人到 registered_users 表
+        self._sync_speaker_files_to_db()
+
+        # 6. 进程间队列
         self._audio_queue = MPQueue(maxsize=100)
         self._asr_queue = MPQueue(maxsize=100)
         self._speaker_queue = MPQueue(maxsize=100)
 
         logger.info("基础设施初始化完成")
+
+    def _sync_speaker_files_to_db(self):
+        """将 speaker_files/speaker_raw_files/ 下的说话人同步注册到数据库"""
+        spk_cfg = self._config.get("speaker_id", default={})
+        speaker_dir = spk_cfg.get("speaker_files_dir", "speaker_files") if isinstance(spk_cfg, dict) else "speaker_files"
+        raw_dir = os.path.join(speaker_dir, "speaker_raw_files")
+
+        if not os.path.isdir(raw_dir):
+            logger.info(f"声纹目录不存在，跳过用户同步: {raw_dir}")
+            return
+
+        synced = 0
+        for name in os.listdir(raw_dir):
+            folder = os.path.join(raw_dir, name)
+            if not os.path.isdir(folder):
+                continue
+
+            existing = self._db.get_user(name)
+            if existing:
+                continue
+
+            has_wav = any(f.lower().endswith('.wav') for f in os.listdir(folder))
+            self._db.insert_user(user_id=name, name=name, user_type="human")
+            if has_wav:
+                self._db.update_user_voiceprint(name, features=[])
+            synced += 1
+            logger.info(f"自动注册声纹用户: {name} (voiceprint={'已注册' if has_wav else '无文件'})")
+
+        if synced:
+            logger.info(f"声纹用户同步完成: 新增 {synced} 人")
+        else:
+            logger.info("声纹用户同步: 无新增用户")
 
     def _start_processes(self):
         """启动独立进程: 音频采集、ASR、声纹识别"""
@@ -311,6 +346,8 @@ class SystemOrchestrator:
             "state_machine": self._state_machine,
             "ai_recommender": self._ai_recommender,
             "ws_manager": self._ws_manager,
+            "dedup": self._dedup,
+            "intent_engine": self._intent_engine,
         }
 
     async def run(self):

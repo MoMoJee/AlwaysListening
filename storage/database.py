@@ -67,9 +67,16 @@ class Database:
                     speaker_id TEXT,
                     confidence REAL,
                     is_duplicate INTEGER DEFAULT 0,
+                    group_id TEXT,
                     created_at TEXT NOT NULL
                 )
             ''')
+
+            # 兼容已有数据库：为旧表添加 group_id 列
+            try:
+                c.execute("ALTER TABLE audio_segments ADD COLUMN group_id TEXT")
+            except sqlite3.OperationalError:
+                pass  # 列已存在
 
             # 对话组表
             c.execute('''
@@ -261,6 +268,16 @@ class Database:
             c.execute("SELECT * FROM dialogue_groups WHERE group_id = ?", (group_id,))
             row = c.fetchone()
             return dict(row) if row else None
+
+    def get_segments_by_group(self, group_id: str, limit: int = 100) -> List[dict]:
+        """获取指定对话组的语音片段（按时间正序）"""
+        with self._conn() as conn:
+            c = conn.cursor()
+            c.execute(
+                "SELECT * FROM audio_segments WHERE group_id = ? ORDER BY start_time ASC LIMIT ?",
+                (group_id, limit)
+            )
+            return [dict(row) for row in c.fetchall()]
 
     # ============ 用户状态 ============
 

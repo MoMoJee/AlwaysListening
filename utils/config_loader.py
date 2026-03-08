@@ -18,6 +18,7 @@ class ConfigLoader:
         self._settings: dict = {}
         self._models: dict = {}
         self._ai_assistants: dict = {}
+        self._registered_users: dict = {}
         self._load_all()
 
     @staticmethod
@@ -33,6 +34,7 @@ class ConfigLoader:
         self._settings = self._load_yaml("settings.yaml")
         self._models = self._load_yaml("models.yaml")
         self._ai_assistants = self._load_yaml("ai_assistants.yaml")
+        self._registered_users = self._load_yaml("users.yaml")
         logger.info("所有配置文件加载完成")
 
     def _load_yaml(self, filename: str) -> dict:
@@ -107,3 +109,17 @@ class ConfigLoader:
     def get_ai_assistants(self) -> list:
         """获取所有 AI 助手配置"""
         return self._ai_assistants.get("ai_assistants", [])
+
+    def reload_ai_assistants(self):
+        """仅热重载 ai_assistants.yaml，不影响其他配置"""
+        self._ai_assistants = self._load_yaml("ai_assistants.yaml")
+        logger.info("ai_assistants.yaml 已热重载")
+
+    def get_registered_users_config(self) -> list:
+        """获取所有注册用户的补充配置（patterns、description 等）"""
+        return self._registered_users.get("registered_users", [])
+
+    def reload_registered_users(self):
+        """仅热重载 users.yaml，不影响其他配置"""
+        self._registered_users = self._load_yaml("users.yaml")
+        logger.info("users.yaml 已热重载")

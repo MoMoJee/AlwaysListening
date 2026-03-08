@@ -88,8 +88,8 @@ models:
 
 # ---- 各场景默认模型 (支持运行时切换) ----
 defaults:
-  intent_recognition: "qwen3-8b-openrouter"
-  text_optimization: "qwen2.5-0.5b-local"
-  group_naming: "qwen2.5-0.5b-local"
-  general: "qwen3-1.7b-local"
-  fallback: "qwen3-8b-openrouter"         # 本地不可用时降级到云端
+  intent_recognition: "qwen2.5-qwq-turbo-openrouter"
+  text_optimization: "qwen2.5-qwq-turbo-openrouter"
+  group_naming: "qwen2.5-qwq-turbo-openrouter"
+  general: "qwen2.5-qwq-turbo-openrouter"
+  fallback: "qwen2.5-qwq-turbo-openrouter"

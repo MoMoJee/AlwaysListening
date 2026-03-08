@@ -12,6 +12,10 @@ from api.routes.segments import router as segments_router
 from api.routes.state import router as state_router
 from api.routes.users import router as users_router
 from api.routes.ws import router as ws_router
+from api.routes.ai_speak import router as ai_speak_router
+from api.routes.user_speak import router as user_speak_router
+from api.routes.ai_config import router as ai_config_router
+from api.routes.user_config import router as user_config_router
 from api.webhooks import router as webhooks_router
 
 
@@ -42,6 +46,10 @@ def create_app(app_context: dict) -> FastAPI:
     app.include_router(state_router, prefix="/api/v1", tags=["state"])
     app.include_router(users_router, prefix="/api/v1", tags=["users"])
     app.include_router(ws_router, prefix="/api/v1", tags=["websocket"])
+    app.include_router(ai_speak_router, prefix="/api/v1", tags=["ai-speak"])
+    app.include_router(user_speak_router, prefix="/api/v1", tags=["user-speak"])
+    app.include_router(ai_config_router, prefix="/api/v1", tags=["ai-config"])
+    app.include_router(user_config_router, prefix="/api/v1", tags=["user-config"])
     app.include_router(webhooks_router, prefix="/api/v1", tags=["webhooks"])
 
     @app.get("/health")

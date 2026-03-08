@@ -1,0 +1,22 @@
+# 注册用户补充配置
+# 支持热重载 — 修改此文件后，系统在下次意图识别时自动生效，无需重启
+#
+# user_id 需与声纹识别系统注册的用户 ID 一致（即 speaker_files/speaker_raw_files/ 下的目录名）
+#
+# patterns: ASR 可能将该用户名字误识别为的同音/近音形式
+#   - 这些别名会放入意图识别 Prompt，帮助 LLM 判断对话对象
+#   - 例如"小明"可能被识别为"小敏"、"肖明"、"小名"等
+# description: 可选的用户描述（帮助 LLM 更准确判定与该用户相关的对话意图）
+
+registered_users: []
+
+# 配置示例（实际使用时取消注释并填写真实用户）:
+#
+# registered_users:
+#   - user_id: "xiaoming"
+#     patterns: ["小敏", "肖明", "小名", "晓明"]
+#     description: "团队技术负责人，主要讨论编程相关话题"
+#
+#   - user_id: "xiaohua"
+#     patterns: ["小华", "晓华", "小花"]
+#     description: ""

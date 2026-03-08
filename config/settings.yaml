@@ -1,73 +1,56 @@
-# VoiceIntentSystem - 主配置文件
-# 所有模块的参数集中管理，支持热加载
-
-# ============ 音频采集 ============
 audio:
   sample_rate: 16000
   channels: 1
   chunk: 1024
   max_seconds: 20
-  save_dir: "recordings"
-
-# ============ VAD (语音活动检测) ============
+  save_dir: recordings
 vad:
-  min_silence_len: 0.4          # 静音判断的片段时长(秒)
-  is_silence_threshold: 280     # 单个片段的静音阈值
-  required_silence_times: 20    # 连续多少个静音片段判定当前为静音
-  audio_min_energy_threshold: 40  # 整段音频的静音阈值
+  min_silence_len: 0.4
+  is_silence_threshold: 50
+  required_silence_times: 18
+  audio_min_energy_threshold: 24
   bandpass_enabled: true
-  bandpass_lowcut: 250          # 带通滤波低频(Hz)
-  bandpass_highcut: 3400        # 带通滤波高频(Hz)
-
-# ============ ASR (语音转文字) ============
+  bandpass_lowcut: 250
+  bandpass_highcut: 3400
 asr:
-  provider: sensevoice           # sensevoice | cloud_api
+  provider: sensevoice
   sensevoice:
-    model: "iic/SenseVoiceSmall"
-    vad_model: "fsmn-vad"
-    device: "cuda:0"
+    model: iic/SenseVoiceSmall
+    vad_model: fsmn-vad
+    device: cuda:0
     vad_max_single_segment_time: 30000
     batch_size_s: 60
     merge_vad: true
     merge_length_s: 15
-    language: "auto"
+    language: auto
     use_itn: true
   cloud_api:
-    base_url: "http://unischedulersuper.online"
-    endpoint: "/api/agent/speech-to-text/"
+    base_url: http://unischedulersuper.online
+    endpoint: /api/agent/speech-to-text/
     timeout: 30
-
-# ============ 声纹识别 ============
 speaker_id:
-  model: "wespeaker"
-  speaker_files_dir: "speaker_files"
+  model: wespeaker
+  speaker_files_dir: speaker_files
   similarity_threshold: 0.75
   min_new_speaker_confidence: 0.9
   enrollment_samples: 3
-
-# ============ 去重与清洗 ============
 dedup:
-  time_window_sec: 5            # 去重时间窗口(秒)
-  text_similarity_threshold: 0.8  # 文本相似度阈值
-  min_text_length: 2            # 最小有效文本长度(字)
-
-# ============ 意图识别 ============
+  time_window_sec: 5
+  text_similarity_threshold: 0.8
+  min_text_length: 2
 intent:
-  default_model: "qwen2.5-qwq-turbo-openrouter"
-  context_in_group: 8           # 对话组内上下文条数
-  context_out_group: 3          # 对话组外上下文条数
-
-# ============ 状态机 ============
+  default_model: qwen2.5-qwq-turbo-openrouter
+  context_in_group: 8
+  context_out_group: 3
+  context_max_hours: 1        # 上下文最大时间窗口（小时），超出此时间的历史记录不送入AI分析
+  context_max_count: 200      # 上下文最大条数上限（全局安全帽）
+  ai_silence_timeout_min: 60  # AI静默超时（分钟），0=永不自动恢复，需显式唤醒取消
 state_machine:
-  silence_timeout_sec: 10       # 沉默判定超时(秒)
-  group_pause_timeout_sec: 120  # 对话组暂停超时(秒)
-  group_end_timeout_sec: 600    # 对话组自动结束超时(秒)
-
-# ============ 数据库 ============
+  silence_timeout_sec: 10
+  group_pause_timeout_sec: 120
+  group_end_timeout_sec: 600
 database:
-  path: "data/voice_intent.sqlite3"
-
-# ============ API 服务 ============
+  path: data/voice_intent.sqlite3
 api:
-  host: "0.0.0.0"
+  host: 0.0.0.0
   port: 8000

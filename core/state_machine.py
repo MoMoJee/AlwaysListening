@@ -131,6 +131,10 @@ class StateMachine:
             speaker_id, target_users, dialogue_effect, now_iso
         )
 
+        # 1.5 将对话组 ID 写入语音片段记录
+        if group_id and segment_id:
+            self._db.update_segment(segment_id, group_id=group_id)
+
         # 2. 更新说话人状态 → speaking
         self._set_user_state(speaker_id, UserState.SPEAKING, group_id, now_iso)
 

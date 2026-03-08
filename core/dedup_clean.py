@@ -130,8 +130,13 @@ class DedupCleaner:
             if not seg_text:
                 continue
 
-            # 条件1: 同一说话人
-            if speaker_id and seg_speaker and speaker_id != seg_speaker:
+            # 条件1: 历史片段必须有已识别的说话人
+            # unknown/未识别的历史记录不参与去重——避免「unknown说了X，随后注册用户说X」被误判为重复
+            if not seg_speaker or seg_speaker in ("unknown_speaker", "unknown", ""):
+                continue
+
+            # 同一说话人检查：当前说话人已识别时，必须与历史说话人相同才判重
+            if speaker_id and speaker_id != seg_speaker:
                 continue
 
             # 条件2: 时间窗口
