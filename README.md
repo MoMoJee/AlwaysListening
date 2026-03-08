@@ -261,7 +261,3 @@ python tools/vad_tuner.py --write          # 自动写入配置
 | default_model | qwen2.5-qwq-turbo-openrouter | 使用的 LLM 模型 |
 | context_in_group | 8 | 对话组内上下文条数 |
 | context_out_group | 3 | 对话组外上下文条数 |
-
-## License
-
-Private Project

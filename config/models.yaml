@@ -61,6 +61,14 @@ models:
     max_tokens: 4096
     temperature: 0.3
 
+  qwen3.5-flash-openrouter:
+    provider: openai_compatible
+    base_url: "https://openrouter.ai/api/v1"
+    api_key: "${OPENROUTER_API_KEY}"
+    model: "qwen/qwen3.5-flash-02-23"
+    max_tokens: 8192
+    temperature: 0.3
+
   # ---- 云端模型 (硅基流动 SiliconFlow) ----
   qwen2.5-0.5b-cloud:
     provider: openai_compatible
